@@ -1,5 +1,7 @@
 # API
 fastapi==0.143.0
+# FastAPI telemetry passes logger_provider positionally; OTel API 1.46+ makes it keyword-only.
+opentelemetry-api==1.45.3
 uvicorn[standard]==0.54.0
 
 # Environment / configuration
