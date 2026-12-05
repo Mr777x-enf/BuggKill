@@ -37,7 +37,7 @@ async def ask_llm(
 
     conversation_context = "\n".join(history_lines)
     prompt = f"""
-You are BugDady, an AI code debugging assistant.
+You are Bugkill, an AI code debugging assistant.
 
 Analyze the provided repository context and answer
 the user's question using the code as evidence.
