@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Square,
   Sparkles,
   TriangleAlert,
 } from "lucide-react";
@@ -163,6 +164,19 @@ function repositoryDisplay(repository: ChatRepository | null) {
 function scrollNearBottom(element: HTMLDivElement) {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 160;
 }
+function parseSseEvent(event: string): unknown | null {
+  const data = event
+    .split(/\r\n|\r|\n/)
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).replace(/^ /, ""));
+  if (!data.length) return null;
+
+  try {
+    return JSON.parse(data.join("\n")) as unknown;
+  } catch {
+    throw new Error("The chat service returned an invalid streaming event.");
+  }
+}
 export default function ChatWorkspace() {
   const params = useParams<{ session_id?: string }>();
   const sessionId = params?.session_id;
@@ -177,6 +191,7 @@ export default function ChatWorkspace() {
   const [ingesting, setIngesting] = useState(false);
   const [ingestError, setIngestError] = useState("");
   const [sending, setSending] = useState(false);
+  const [streamingStarted, setStreamingStarted] = useState(false);
   const [sendError, setSendError] = useState("");
   const [retryQuestion, setRetryQuestion] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -184,6 +199,18 @@ export default function ChatWorkspace() {
   const shouldAutoScroll = useRef(true);
   const requestInFlight = useRef(false);
   const autoRepositoryIngested = useRef(false);
+  const activeRequestId = useRef(0);
+  const activeController = useRef<AbortController | null>(null);
+  const retryAssistantId = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeRequestId.current += 1;
+      activeController.current?.abort();
+      activeController.current = null;
+      requestInFlight.current = false;
+    };
+  }, [sessionId]);
 
   useEffect(() => {
     const requestedRepo = searchParams.get("repo")?.trim();
@@ -367,8 +394,18 @@ export default function ChatWorkspace() {
     const trimmedQuestion = question.trim();
     if (!trimmedQuestion || !sessionId || requestInFlight.current) return;
     requestInFlight.current = true;
+    const requestId = ++activeRequestId.current;
+    const controller = new AbortController();
+    activeController.current = controller;
     setSendError("");
     setRetryQuestion(trimmedQuestion);
+    setStreamingStarted(false);
+    shouldAutoScroll.current = true;
+    const previousAssistantId =
+      question === draft ? null : retryAssistantId.current;
+    retryAssistantId.current = null;
+    const assistantId =
+      previousAssistantId || `assistant-${Date.now()}-${requestId}`;
     if (question === draft) {
       setDraft("");
       setMessages((current) => [
@@ -378,41 +415,192 @@ export default function ChatWorkspace() {
           role: "user",
           content: trimmedQuestion,
         },
+        {
+          id: assistantId,
+          role: "assistant",
+          content: "",
+        },
       ]);
-    }
-    setSending(true);
-    try {
-      const payload = asRecord(
-        await postAuthRequest(
-          "api/chats",
-          { session_id: sessionId, question: trimmedQuestion },
-          "BugKill AI could not complete the response. Please try again.",
+    } else if (previousAssistantId) {
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === assistantId ? { ...message, content: "" } : message,
         ),
       );
-      const answer = payload?.answer;
-      if (typeof answer !== "string" || !answer.trim()) {
-        throw new Error("The chat service returned an empty response.");
-      }
-      shouldAutoScroll.current = true;
+    } else {
       setMessages((current) => [
         ...current,
         {
-          id: `assistant-${Date.now()}`,
+          id: assistantId,
           role: "assistant",
-          content: answer,
+          content: "",
         },
       ]);
-      window.dispatchEvent(new Event("bugkill:sessions-updated"));
-    } catch (error) {
-      setSendError(
-        error instanceof Error
-          ? error.message
-          : "BugKill AI could not complete the response. Please try again.",
-      );
-    } finally {
-      requestInFlight.current = false;
-      setSending(false);
     }
+    setSending(true);
+    let hasResponseContent = false;
+    try {
+      const response = await authRequest("api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, question: trimmedQuestion }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const payload = asRecord(await response.json().catch(() => null));
+        const message =
+          response.status < 500 && typeof payload?.message === "string"
+            ? payload.message
+            : "BugKill AI could not complete the response. Please try again.";
+        throw new Error(message);
+      }
+      if (!response.body) {
+        throw new Error("The chat service returned an empty response.");
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const isSse = (response.headers.get("content-type") || "")
+        .toLowerCase()
+        .includes("text/event-stream");
+      let buffer = "";
+      let answer = "";
+      let receivedDoneEvent = false;
+
+      const appendContent = (content: string) => {
+        if (
+          !content ||
+          receivedDoneEvent ||
+          requestId !== activeRequestId.current
+        ) {
+          return;
+        }
+        answer += content;
+        hasResponseContent = true;
+        setStreamingStarted(true);
+        setMessages((current) =>
+          requestId === activeRequestId.current
+            ? current.map((message) =>
+                message.id === assistantId
+                  ? { ...message, content: message.content + content }
+                  : message,
+              )
+            : current,
+        );
+      };
+
+      const handleSseEvent = (event: string) => {
+        const payload = asRecord(parseSseEvent(event));
+        if (!payload) return;
+
+        if (payload.type === "token") {
+          if (typeof payload.content !== "string") {
+            throw new Error("The chat service returned an invalid token event.");
+          }
+          appendContent(payload.content);
+        } else if (payload.type === "done") {
+          if (typeof payload.answer !== "string") {
+            throw new Error("The chat service returned an invalid completion event.");
+          }
+          const finalAnswer = payload.answer;
+          if (!finalAnswer.trim()) {
+            throw new Error("The chat service returned an empty response.");
+          }
+          receivedDoneEvent = true;
+          answer = finalAnswer;
+          hasResponseContent = true;
+          setMessages((current) =>
+            requestId === activeRequestId.current
+              ? current.map((message) =>
+                  message.id === assistantId
+                    ? { ...message, content: finalAnswer }
+                    : message,
+                )
+              : current,
+          );
+        } else if (payload.type === "error") {
+          throw new Error(
+            typeof payload.message === "string"
+              ? payload.message
+              : "The chat service could not complete the response.",
+          );
+        }
+      };
+
+      const processSseBuffer = (flush: boolean) => {
+        const events = buffer.split(/\r\n\r\n|\n\n|\r\r/);
+        if (flush) {
+          buffer = "";
+          for (const event of events) {
+            if (event.trim()) handleSseEvent(event);
+          }
+          return;
+        }
+        buffer = events.pop() || "";
+        for (const event of events) handleSseEvent(event);
+      };
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const chunk = decoder.decode(value, { stream: true });
+          if (isSse) {
+            buffer += chunk;
+            processSseBuffer(false);
+          } else {
+            appendContent(chunk);
+          }
+        }
+
+        const remaining = decoder.decode();
+        if (isSse) {
+          buffer += remaining;
+          processSseBuffer(true);
+          if (!receivedDoneEvent) {
+            throw new Error("The chat stream ended before the response was complete.");
+          }
+        } else {
+          appendContent(remaining);
+        }
+
+        if (!answer.trim()) {
+          throw new Error("The chat service returned an empty response.");
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (requestId === activeRequestId.current) {
+        window.dispatchEvent(new Event("bugkill:sessions-updated"));
+      }
+    } catch (error) {
+      if (requestId === activeRequestId.current) {
+        if (!hasResponseContent) {
+          setMessages((current) =>
+            current.filter((message) => message.id !== assistantId),
+          );
+        }
+        if (!controller.signal.aborted) {
+          retryAssistantId.current = assistantId;
+          setSendError(
+            error instanceof Error
+              ? error.message
+              : "BugKill AI could not complete the response. Please try again.",
+          );
+        }
+      }
+    } finally {
+      if (requestId === activeRequestId.current) {
+        requestInFlight.current = false;
+        activeController.current = null;
+        setSending(false);
+        setStreamingStarted(false);
+      }
+    }
+  }
+  function stopGeneration() {
+    activeController.current?.abort();
   }
   function handleComposerKeyDown(
     event: React.KeyboardEvent<HTMLTextAreaElement>,
@@ -649,13 +837,13 @@ export default function ChatWorkspace() {
                 </article>
               ))}
               {sending && (
-                <div className="flex items-center gap-3 text-sm text-slate-400">
+                <div role="status" aria-live="polite" className="flex items-center gap-3 text-sm text-slate-400">
                   <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300">
                     <Sparkles className="h-4 w-4" />
                   </div>
                   <span className="inline-flex items-center gap-2">
                     <LoaderCircle className="h-4 w-4 animate-spin" />
-                    Analyzing your repository...
+                    {streamingStarted ? "Generating response..." : "Analyzing your repository..."}
                   </span>
                 </div>
               )}
@@ -709,18 +897,26 @@ export default function ChatWorkspace() {
             rows={1}
             className="max-h-40 min-h-11 flex-1 resize-y bg-transparent px-3 py-3 text-sm leading-5 text-white outline-none placeholder:text-slate-500 disabled:cursor-not-allowed disabled:opacity-50"
           />
-          <button
-            type="submit"
-            aria-label="Send message"
-            disabled={!sessionId || !draft.trim() || sending || historyLoading}
-            className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500 text-white transition hover:bg-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-500"
-          >
-            {sending ? (
-              <LoaderCircle className="h-4 w-4 animate-spin" />
-            ) : (
+          {sending ? (
+            <button
+              type="button"
+              aria-label="Stop generation"
+              title="Stop generation"
+              onClick={stopGeneration}
+              className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-500/15 text-red-300 transition hover:bg-red-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
+            >
+              <Square className="h-4 w-4 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              aria-label="Send message"
+              disabled={!sessionId || !draft.trim() || historyLoading}
+              className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500 text-white transition hover:bg-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-500"
+            >
               <ArrowUp className="h-5 w-5" />
-            )}
-          </button>
+            </button>
+          )}
         </form>
         <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-slate-600">
           Enter to send · Shift+Enter for a new line

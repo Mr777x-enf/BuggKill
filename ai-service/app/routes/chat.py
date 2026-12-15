@@ -1,5 +1,8 @@
+
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+import json
 
 from app.services.chat import process_chat
 
@@ -22,15 +25,30 @@ class ChatRequest(BaseModel):
 
 @router.post("/")
 async def chat(request: ChatRequest):
-    result = await process_chat(
-        session_id=request.session_id,
-        question=request.question,
-        repository_id=request.repository_id,
-        commit_sha=request.commit_sha,
-        conversation_history=[
-            {"role": message.role, "content": message.content}
-            for message in request.conversation_history
-        ],
-    )
 
-    return result
+    async def generate():
+
+        async for event in process_chat(
+            session_id=request.session_id,
+            question=request.question,
+            repository_id=request.repository_id,
+            commit_sha=request.commit_sha,
+            conversation_history=[
+                {
+                    "role": message.role,
+                    "content": message.content
+                }
+                for message in request.conversation_history
+            ],
+        ):
+
+            yield f"data: {json.dumps(event)}\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no"
+        }
+    )
