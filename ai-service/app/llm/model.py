@@ -1,4 +1,5 @@
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -18,6 +19,7 @@ async def ask_llm(
     question: str,
     context: str,
     conversation_history: list[dict[str, str]] | None = None,
+    on_token: Callable[[str], None] | None = None,
 ) -> str:
     """
     Send the user's question and retrieved code context
@@ -64,14 +66,22 @@ Use the previous conversation when it adds necessary context. Do not repeat earl
     fallback_models = ["gemini-2.5-flash", "gemini-3.6-flash"]
 
     for model in dict.fromkeys([primary_model, *fallback_models]):
+        parts = []
         try:
-            response = await client.aio.models.generate_content(
+            stream = await client.aio.models.generate_content_stream(
                 model=model,
                 contents=prompt,
             )
-            return response.text
+            async for chunk in stream:
+                text = chunk.text
+                if text:
+                    parts.append(text)
+                    if on_token is not None:
+                        on_token(text)
+            return "".join(parts)
         except errors.APIError as error:
-            if getattr(error, "code", None) not in (404, 503, 429):
+            # Never restart an answer after sending text to the client.
+            if parts or getattr(error, "code", None) not in (404, 503, 429):
                 raise
             continue
 

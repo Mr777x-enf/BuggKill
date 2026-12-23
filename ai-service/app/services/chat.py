@@ -38,27 +38,15 @@ async def process_chat(
     async for part in agent_graph.astream(
         initial_state,
         config=config,
-        stream_mode=["messages", "values"],
+        stream_mode=["custom", "values"],
         version="v2",
     ):
 
-        # 1. Stream LLM tokens
-        if part["type"] == "messages":
-
-            message, metadata = part["data"]
-
-            if isinstance(message.content, str) and message.content:
-
-                yield {
-                    "type": "token",
-                    "content": message.content
-                }
-
-        # 2. Capture the latest graph state
+        if part["type"] == "custom":
+            yield part["data"]
         elif part["type"] == "values":
             final_state = part["data"]
 
-    # 3. Send final response and sources
     yield {
         "type": "done",
         "session_id": session_id,

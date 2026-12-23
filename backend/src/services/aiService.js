@@ -42,7 +42,7 @@ const postAiService = async (endpoint, payload, options = {}) => {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
-                "Accept": "text/event-stream"
+                "Accept": options.stream ? "text/event-stream" : "application/json"
             },
             body: JSON.stringify(payload),
             signal: options.signal || AbortSignal.timeout(timeoutMs)
@@ -129,7 +129,14 @@ const postAiService = async (endpoint, payload, options = {}) => {
         );
     }
 
-    const contentType = response.headers.get("content-type") || "";
+    const contentType = response.headers.get("content-type")?.toLowerCase() || "";
+
+    if (!options.stream) {
+        if (contentType.includes("application/json")) {
+            return response.json();
+        }
+        throw new AiServiceError("Expected JSON from AI service", "AI_SERVICE_BAD_RESPONSE");
+    }
 
     if (!contentType.includes("text/event-stream")) {
         throw new AiServiceError(

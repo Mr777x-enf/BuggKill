@@ -76,7 +76,7 @@ const chatController = async (req, res) => {
             repository_id: String(session.id),
             commit_sha: session.commit_sha,
             conversation_history
-        });
+        }, { stream: true });
 
         reader = stream.getReader();
 
@@ -89,7 +89,6 @@ const chatController = async (req, res) => {
         res.flushHeaders();
 
         let buffer = "";
-        let fullAnswer = "";
 
         // Handle client disconnection
         const handleDisconnect = () => {
@@ -133,22 +132,13 @@ const chatController = async (req, res) => {
                         continue;
                     }
 
-                    if (data.type === "token") {
-                        fullAnswer += data.content || "";
+                    if (data.type === "done" && typeof data.answer === "string" && data.answer.trim()) {
+                        await createMessagePair(session_id, question, data.answer);
                     }
 
                     // Forward original SSE event to frontend
                     res.write(`data: ${json}\n\n`);
                 }
-            }
-
-            // Save complete conversation after streaming
-            if (fullAnswer.trim()) {
-                await createMessagePair(
-                    session_id,
-                    question,
-                    fullAnswer
-                );
             }
 
             if (!res.writableEnded) {
