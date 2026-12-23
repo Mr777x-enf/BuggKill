@@ -11,8 +11,8 @@ The project has three separate applications: a Next.js frontend, an Express back
 3. The AI service clones the repository, records the commit SHA, parses supported source files with Tree-sitter, and splits large files into chunks.
 4. Gemini creates an embedding for each chunk. The AI service saves the source, metadata, and embedding in PostgreSQL.
 5. When you ask a question, the backend checks that the session belongs to you and that indexing finished, then sends the question and commit SHA to the AI service.
-6. The AI service searches that repository and commit using vector search and BM25, combines the rankings, and asks Gemini to answer using the retrieved code.
-7. The backend saves the question and answer. The frontend displays them and lets you return to, rename, or delete chat sessions.
+6. The AI service searches that repository and commit using vector search and BM25, combines the rankings with reciprocal rank fusion (RRF), and sends the top five chunks to Gemini.
+7. LangGraph forwards Gemini text chunks through FastAPI and Express as server-sent events (SSE). The backend saves the question and completed answer. The frontend displays them and lets you return to, rename, or delete chat sessions.
 
 The frontend talks to the Express backend. The backend handles accounts, repository sessions, and chat history, and passes indexing and chat requests to the AI service. The AI service does not replace the backend's user or chat APIs.
 
@@ -189,6 +189,34 @@ npm run build
 cd ai-service
 ..\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
+
+## Evaluate hybrid retrieval
+
+The [evaluation fixtures](ai-service/evals/datasets/) pair each synthetic repository with its own ground-truth questions. No GitHub clone is needed. The runner parses the source, embeds missing chunks in the existing `public.code_chunks` table, and calls the same hybrid retriever, context builder and Gemini client as chat. It tests these components directly, not the HTTP or streaming path.
+
+### Run from PowerShell
+
+From the repository root, activate the AI service environment described above. Live runs require a migrated PostgreSQL database with pgvector, `DATABASE_URL` and `GEMINI_API_KEY`. Use a development database: seeding writes synthetic rows under `eval:` repository IDs. Gemini calls may incur charges.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+cd ai-service
+python -m evals.repos check                 # Validate fixtures locally
+python -m evals.repos all                   # Seed missing chunks and run every case
+python -m evals.repos run --repo weather    # Reuse indexed code for one repository
+```
+
+Each run replaces `evals/repos-results.json` with the selected cases, retrieved source, generated answers and averages. To publish all repositories, run the full suite last. Set `LANGSMITH_API_KEY` locally and run `python -m evals.publish` to upload these results to one LangSmith dataset per repository. This replays saved answers without calling Gemini again. Review the source and answers before sharing them. Replay latency is not application latency.
+
+### Benchmark and limits
+
+On 10 questions across five synthetic repositories (six chunks each), the expected file and function ranked first in all 10 cases. Hit@5 was 100% and MRR@5 was 1.00. All 10 responses matched their expected regular expression. These small fixtures test retrieval and specific answer patterns, **not general debugging accuracy**.
+
+- **Hit@5:** whether a matching file and function appeared in the first five chunks.
+- **MRR@5:** average reciprocal rank of the first match, with zero for a miss.
+- **Composite:** equal-weight mean of Hit@5, reciprocal rank and the pattern check. This is not a semantic judgment of the answer.
+
+To add a repository, copy the [weather folder](ai-service/evals/datasets/weather/), assign unique repository and session IDs in `repository.json`, and supply at least six parsed chunks. Add questions with unique IDs, expected files, symbols, references and regex patterns to `ground_truth.json`. Question-only edits need no new code embeddings. For source changes, update both `commit_sha` and `session_id`, then run `all`.
 
 ## A few notes
 

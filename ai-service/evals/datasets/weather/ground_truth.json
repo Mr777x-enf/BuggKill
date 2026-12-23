@@ -1,0 +1,18 @@
+[
+  {
+    "id": "weather_fix",
+    "question": "Why does converting 32 Fahrenheit to Celsius not return zero? Show corrected Python.",
+    "expected_file": "to_celsius.py",
+    "expected_symbol": "to_celsius",
+    "reference": "Multiplication happens before subtraction. Use (fahrenheit - 32) * 5 / 9.",
+    "pattern": "\\(\\s*fahrenheit\\s*-\\s*32\\s*\\)"
+  },
+  {
+    "id": "weather_value",
+    "question": "What Kelvin temperature corresponds to 10 degrees Celsius?",
+    "expected_file": "kelvin.py",
+    "expected_symbol": "kelvin",
+    "reference": "The result is 283.15.",
+    "pattern": "\\b283\\.15\\b"
+  }
+]

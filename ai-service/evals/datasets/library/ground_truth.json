@@ -1,0 +1,18 @@
+[
+  {
+    "id": "library_fix",
+    "question": "Returning a book two days early passes -2 days and gives a negative late fee. How do we keep fees nonnegative?",
+    "expected_file": "late_fee.py",
+    "expected_symbol": "late_fee",
+    "reference": "Clamp overdue days at zero before multiplying by 2.",
+    "pattern": "max\\s*\\(|if\\s+days"
+  },
+  {
+    "id": "library_value",
+    "question": "If I renew with 12 days remaining, how many days will I have?",
+    "expected_file": "renew.py",
+    "expected_symbol": "renew",
+    "reference": "The result is 19.",
+    "pattern": "\\b19\\b"
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "repository_id": "eval:quiz",
+  "session_id": "eval:quiz:v1",
+  "commit_sha": "synthetic-v1",
+  "files": {
+    "average.py": "def average(scores):\n    return sum(scores) / len(scores)\n",
+    "best.py": "def best(scores):\n    return max(scores)\n",
+    "attempts.py": "def attempts(history):\n    return len(history)\n",
+    "points.py": "def points(correct):\n    return correct * 2\n",
+    "grade.py": "def grade(score):\n    return round(score)\n",
+    "pass_exam.py": "def pass_exam(score):\n    return score > 60\n"
+  }
+}

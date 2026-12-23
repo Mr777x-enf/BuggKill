@@ -1,0 +1,18 @@
+[
+  {
+    "id": "quiz_fix",
+    "question": "Why does a score of 60 fail the exam when the minimum passing score is 60? Show the fix.",
+    "expected_file": "pass_exam.py",
+    "expected_symbol": "pass_exam",
+    "reference": "The strict comparison excludes 60. Use score >= 60.",
+    "pattern": ">=\\s*60"
+  },
+  {
+    "id": "quiz_value",
+    "question": "What points total do 13 correct answers earn?",
+    "expected_file": "points.py",
+    "expected_symbol": "points",
+    "reference": "The result is 26.",
+    "pattern": "\\b26\\b"
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "repository_id": "eval:tickets",
+  "session_id": "eval:tickets:v1",
+  "commit_sha": "synthetic-v1",
+  "files": {
+    "priority.py": "def priority(level):\n    return level > 2\n",
+    "open_count.py": "def open_count(items):\n    return len(items)\n",
+    "ticket_id.py": "def ticket_id(number):\n    return str(number)\n",
+    "page_count.py": "def page_count(count, size):\n    return (count + size - 1) // size\n",
+    "closed.py": "def closed(status):\n    return status == 'done'\n",
+    "page_offset.py": "def page_offset(page, size):\n    return page * size\n"
+  }
+}

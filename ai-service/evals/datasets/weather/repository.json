@@ -1,0 +1,13 @@
+{
+  "repository_id": "eval:weather",
+  "session_id": "eval:weather:v2",
+  "commit_sha": "synthetic-v2",
+  "files": {
+    "humidity.py": "def humidity(value):\n    return value / 100\n",
+    "wind_mph.py": "def wind_mph(kph):\n    return kph / 1.609\n",
+    "forecast.py": "def forecast(days):\n    return days[:3]\n",
+    "rain_total.py": "def rain_total(mm):\n    return sum(mm)\n",
+    "kelvin.py": "def kelvin(celsius):\n    return celsius + 273.15\n",
+    "to_celsius.py": "def to_celsius(fahrenheit):\n    return fahrenheit - 32 * 5 / 9\n"
+  }
+}

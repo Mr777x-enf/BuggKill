@@ -1,0 +1,18 @@
+[
+  {
+    "id": "tickets_fix",
+    "question": "Why does page 1 skip the first 20 tickets for a page size of 20? Show a one-based pagination fix.",
+    "expected_file": "page_offset.py",
+    "expected_symbol": "page_offset",
+    "reference": "The offset assumes zero-based pages. Use (page - 1) * size.",
+    "pattern": "page\\s*-\\s*1"
+  },
+  {
+    "id": "tickets_value",
+    "question": "How many pages for 41 tickets with page size 20 according to page_count?",
+    "expected_file": "page_count.py",
+    "expected_symbol": "page_count",
+    "reference": "The result is 3.",
+    "pattern": "\\b3\\b"
+  }
+]

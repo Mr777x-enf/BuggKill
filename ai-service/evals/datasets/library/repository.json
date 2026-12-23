@@ -1,0 +1,13 @@
+{
+  "repository_id": "eval:library",
+  "session_id": "eval:library:v1",
+  "commit_sha": "synthetic-v1",
+  "files": {
+    "renew.py": "def renew(days):\n    return days + 7\n",
+    "available.py": "def available(copies):\n    return copies > 0\n",
+    "catalog.py": "def catalog(title):\n    return title.lower()\n",
+    "reserve.py": "def reserve(copies):\n    return copies - 1\n",
+    "fine_paid.py": "def fine_paid(balance):\n    return balance == 0\n",
+    "late_fee.py": "def late_fee(days):\n    return days * 2\n"
+  }
+}

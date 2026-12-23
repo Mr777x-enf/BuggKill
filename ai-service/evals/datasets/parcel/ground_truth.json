@@ -1,0 +1,18 @@
+[
+  {
+    "id": "parcel_fix",
+    "question": "Why does a basket of exactly 100 pay shipping despite free shipping from 100? Show the fix.",
+    "expected_file": "shipping_fee.py",
+    "expected_symbol": "shipping_fee",
+    "reference": "The strict comparison excludes 100. Use total >= 100.",
+    "pattern": ">=\\s*100"
+  },
+  {
+    "id": "parcel_value",
+    "question": "What does weight_cost return for 7 kg?",
+    "expected_file": "weight_cost.py",
+    "expected_symbol": "weight_cost",
+    "reference": "The result is 21.",
+    "pattern": "\\b21\\b"
+  }
+]
