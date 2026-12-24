@@ -1,5 +1,6 @@
 
 import os
+from app.rag.rate_limiter import EmbeddingRateLimiter
 import time
 import random
 from pathlib import Path
@@ -18,7 +19,12 @@ load_dotenv(
 
 EMBEDDING_MODEL = "gemini-embedding-001"
 EMBEDDING_DIMENSION = 1536
-DEFAULT_BATCH_SIZE = 100
+DEFAULT_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "100"))
+limiter = EmbeddingRateLimiter(
+    int(os.getenv("EMBEDDING_RPM", "10")),
+    int(os.getenv("EMBEDDING_TPM", "80000")),
+)
+MAX_BATCH_TOKENS = min(int(os.getenv("EMBEDDING_BATCH_TOKENS", "20000")), limiter.tpm)
 MAX_RETRIES = 5
 
 
@@ -36,7 +42,9 @@ def _embed_with_retry(
     Retries temporary rate-limit errors.
     """
 
+    tokens = sum(estimate_tokens(text) for text in texts)
     for attempt in range(MAX_RETRIES):
+        limiter.acquire(tokens)
 
         try:
             response = client.models.embed_content(
@@ -74,7 +82,7 @@ def _embed_with_retry(
 
         except Exception as e:
 
-            if "429" not in str(e):
+            if getattr(e, "code", None) != 429 and "429" not in str(e):
                 raise
 
             if attempt == MAX_RETRIES - 1:
@@ -84,6 +92,17 @@ def _embed_with_retry(
                 2 ** attempt * 5
                 + random.uniform(0, 2)
             )
+
+            details = getattr(e, "details", None) or []
+            if isinstance(details, dict):
+                details = details.get("error", details).get("details", [])
+            for detail in details:
+                if isinstance(detail, dict):
+                    delay = str(detail.get("retryDelay", "")).removesuffix("s")
+                    try:
+                        wait_time = max(wait_time, float(delay))
+                    except ValueError:
+                        pass
 
             print(
                 f"Gemini rate limit reached. "
@@ -111,66 +130,37 @@ def create_embedding(text: str) -> list[float]:
     return embeddings[0]
 
 
+def estimate_tokens(text: str) -> int:
+    # Approximation for source code, not a tokenizer.
+    return (len(text) + 2) // 3
+
+
+def create_batches(chunks, batch_size=DEFAULT_BATCH_SIZE, max_tokens=MAX_BATCH_TOKENS):
+    if not 1 <= batch_size <= 100 or max_tokens <= 0:
+        raise ValueError("Invalid embedding batch limits")
+    batch, total = [], 0
+    for chunk in chunks:
+        if not chunk.source or not chunk.source.strip():
+            raise ValueError(f"Empty chunk: {chunk.id}")
+        tokens = estimate_tokens(chunk.source)
+        if tokens > max_tokens:
+            raise ValueError(f"Chunk exceeds embedding batch budget: {chunk.id}")
+        if batch and (len(batch) >= batch_size or total + tokens > max_tokens):
+            yield batch, total
+            batch, total = [], 0
+        batch.append(chunk)
+        total += tokens
+    if batch:
+        yield batch, total
+
+
+def embed_batch(batch: list[CodeChunk]):
+    vectors = _embed_with_retry([c.source for c in batch], "RETRIEVAL_DOCUMENT")
+    return list(zip(batch, vectors, strict=True))
+
+
 def create_embeddings(
-    chunks: list[CodeChunk],
-    batch_size: int = DEFAULT_BATCH_SIZE,
+    chunks: list[CodeChunk], batch_size: int = DEFAULT_BATCH_SIZE,
 ) -> list[tuple[CodeChunk, list[float]]]:
-    """
-    Create embeddings for multiple CodeChunks.
-
-    Each chunk retains its original metadata
-    and is paired with its corresponding embedding.
-    """
-
-    if batch_size <= 0:
-        raise ValueError(
-            "batch_size must be greater than 0"
-        )
-
-    if not chunks:
-        return []
-
-    results: list[
-        tuple[CodeChunk, list[float]]
-    ] = []
-
-    for start in range(
-        0,
-        len(chunks),
-        batch_size,
-    ):
-
-        batch = chunks[
-            start:start + batch_size
-        ]
-
-        texts = []
-
-        for chunk in batch:
-
-            if not chunk.source or not chunk.source.strip():
-                raise ValueError(
-                    f"Cannot create embedding for empty chunk: {chunk.id}"
-                )
-
-            texts.append(chunk.source)
-
-        embeddings = _embed_with_retry(
-            texts,
-            "RETRIEVAL_DOCUMENT",
-        )
-
-        for chunk, embedding in zip(
-            batch,
-            embeddings,
-        ):
-
-            results.append(
-                (chunk, embedding)
-            )
-
-        print(
-            f"Embedded {len(results)}/{len(chunks)} chunks"
-        )
-
-    return results
+    return [pair for batch, _ in create_batches(chunks, batch_size)
+            for pair in embed_batch(batch)]

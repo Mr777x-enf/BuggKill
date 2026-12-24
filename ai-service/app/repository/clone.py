@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from uuid import uuid4
 from langsmith import traceable
 
 
@@ -35,11 +36,7 @@ def clone_repository(
 
     # 2. Create temporary repository path
     base_dir = Path(tempfile.gettempdir())
-    repo_dir = base_dir / f"bugdady_{session_id}"
-
-    # 3. Remove stale clone if present
-    if repo_dir.exists():
-        shutil.rmtree(repo_dir)
+    repo_dir = base_dir / f"bugdady_{session_id}_{uuid4().hex}"
 
     # 4. Clone repository
     try:

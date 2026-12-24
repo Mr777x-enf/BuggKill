@@ -8,8 +8,8 @@ from app.repository.cleanup import cleanup_repository
 
 from app.rag.registry import parser_registry
 from app.rag.recursive_splitter import recursive_split_chunk
-from app.rag.embeddings import create_embeddings
-from app.rag.vector_store import store_chunks
+from app.rag.embeddings import create_batches, embed_batch
+from app.rag import checkpoints
 
 
 async def ingest_repository(
@@ -33,7 +33,7 @@ async def ingest_repository(
 
         all_chunks = []
 
-        for file_path in files:
+        for file_path in sorted(files):
             parser = parser_registry.get_parser(file_path)
 
             if parser is None:
@@ -44,7 +44,7 @@ async def ingest_repository(
             )
 
             chunks = parser.parse_file(
-                file_path=file_path,
+                file_path=Path(file_path).relative_to(repo_dir).as_posix(),
                 source=source,
                 repository_id=repository_id,
                 commit_sha=commit_sha,
@@ -59,13 +59,7 @@ async def ingest_repository(
         if not all_chunks:
             raise ValueError("Repository contains no supported code chunks")
 
-        embedded_chunks = await asyncio.to_thread(
-            create_embeddings,
-            all_chunks,
-        )
-        if len(embedded_chunks) != len(all_chunks):
-            raise RuntimeError("Embedding service returned an incomplete result")
-        await store_chunks(embedded_chunks)
+        await index_chunks(all_chunks)
 
         return {
             "session_id": session_id,
@@ -80,3 +74,19 @@ async def ingest_repository(
         # 6. Remove the cloned repository
         if repo_dir is not None:
             cleanup_repository(repo_dir)
+
+async def index_chunks(chunks):
+    job = checkpoints.manifest(chunks)
+    owner, stored = await checkpoints.claim(job, chunks)
+    try:
+        pending = (chunk for chunk in chunks if chunk.id not in stored)
+        count = len(stored)
+        for batch, tokens in create_batches(pending):
+            embedded = await asyncio.to_thread(embed_batch, batch)
+            await checkpoints.stage(job, owner, embedded)
+            count += len(batch)
+            print(f"Staged {count}/{len(chunks)} chunks; batch ~{tokens} tokens")
+        await checkpoints.publish(job, owner)
+    except Exception:
+        await checkpoints.fail(job, owner)
+        raise
