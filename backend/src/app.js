@@ -10,6 +10,10 @@ const frontendOrigin = new URL(
     process.env.FRONTEND_URL || "http://localhost:3000"
 ).origin;
 
+app.get("/health", (_req, res) => {
+    res.set("Cache-Control", "no-store").json({ status: "ok" });
+});
+
 app.use(cookieParser());
 app.use(express.json());
 app.use((req, res, next) => {
